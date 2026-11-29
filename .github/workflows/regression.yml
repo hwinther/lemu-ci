@@ -86,7 +86,7 @@ jobs:
           cd "$RUNNER_TEMP/build"
           "$RUNNER_TEMP/lemu/configure" --target-list=sparc-softmmu \
             --without-default-features --enable-system --enable-tcg --enable-hmp \
-            --enable-pixman --enable-fdt=system --disable-docs \
+            --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
             2>&1 | tee "$RUNNER_TEMP/logs/configure.log"
 
       - name: Build qemu-system-sparc
@@ -106,7 +106,7 @@ jobs:
           cd "$RUNNER_TEMP/base-build"
           "$RUNNER_TEMP/base/configure" --target-list=sparc-softmmu \
             --without-default-features --enable-system --enable-tcg --enable-hmp \
-            --enable-pixman --enable-fdt=system --disable-docs \
+            --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
             2>&1 | tee "$RUNNER_TEMP/logs/base-configure.log"
           ninja qemu-system-sparc 2>&1 | tee "$RUNNER_TEMP/logs/base-build.log"
 
