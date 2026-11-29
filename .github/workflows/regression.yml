@@ -86,18 +86,14 @@ jobs:
           cd "$RUNNER_TEMP/build"
           "$RUNNER_TEMP/lemu/configure" --target-list=sparc-softmmu \
             --without-default-features --enable-system --enable-tcg --enable-hmp \
-            --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
+            --enable-tests --enable-tools --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
             2>&1 | tee "$RUNNER_TEMP/logs/configure.log"
 
       - name: Build qemu-system-sparc
+        id: build-candidate
         run: |
           ninja -C "$RUNNER_TEMP/build" qemu-system-sparc \
             2>&1 | tee "$RUNNER_TEMP/logs/build.log"
-
-      - name: Run SPARC qtests
-        run: |
-          make -C "$RUNNER_TEMP/build" -j"$(nproc)" check-qtest-sparc \
-            2>&1 | tee "$RUNNER_TEMP/logs/qtest.log"
 
       - name: Build upstream baseline
         run: |
@@ -168,6 +164,12 @@ jobs:
             printf -- '- Candidate exit status: %s\n' "$candidate_status"
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$candidate_status"
+
+      - name: Run SPARC qtests
+        if: ${{ !cancelled() && steps.build-candidate.outcome == 'success' }}
+        run: |
+          make -C "$RUNNER_TEMP/build" -j"$(nproc)" check-qtest-sparc \
+            2>&1 | tee "$RUNNER_TEMP/logs/qtest.log"
 
       - name: Upload logs
         if: always()
