@@ -1,0 +1,105 @@
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const [binary, vm, test, output] = process.argv.slice(2);
+const bridge = spawn(binary, ['-mcp-bridge'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const lines = createInterface({ input: bridge.stdout })[Symbol.asyncIterator]();
+let sequence = 0;
+
+function send(message) {
+  bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+}
+
+async function request(method, params) {
+  const id = ++sequence;
+  send({ id, method, params });
+  for (let entry = await lines.next(); !entry.done; entry = await lines.next()) {
+    const reply = JSON.parse(entry.value);
+    if (reply.id !== id) continue;
+    if (reply.error) throw new Error(reply.error.message);
+    return reply.result;
+  }
+  throw new Error('LEMU MCP bridge closed before replying to ' + method);
+}
+
+async function tool(name, args) {
+  const result = await request('tools/call', { name, arguments: { vm, ...args } });
+  const text = result.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
+  console.log(text);
+  if (result.isError) throw new Error(name + ' failed');
+  return text;
+}
+
+const prompt = 'wisp:[^ ]+> ';
+
+function write(text) {
+  return tool('serial-write', { text: text + '\n', escapes: false });
+}
+
+async function expect(pattern, timeout = 15000) {
+  const response = await tool('serial-expect', { pattern, 'timeout-ms': timeout });
+  if (!response.includes('"matched": true')) throw new Error('Serial pattern did not match: ' + pattern);
+}
+
+async function command(text, timeout) {
+  await write(text);
+  await expect(prompt, timeout);
+}
+
+function qmp(execute, args) {
+  return tool('qmp', { execute, arguments: args });
+}
+
+async function display() {
+  await command('fbtest');
+  await qmp('screendump', { filename: join(output, 'bars.ppm') });
+  await command('mandel fb', 45000);
+  await qmp('screendump', { filename: join(output, 'mandel.ppm') });
+
+  await write('keytest');
+  await expect('WISP-KEYBOARD dev=[^ ]+ name=Sun Type 5 keyboard');
+  await tool('key', { keys: ['a', 'b', 'ret', 'esc'], 'hold-ms': 30 });
+  await expect(prompt);
+
+  await write('mousetest');
+  await expect('WISP-MOUSE dev=[^ ]+ name=Sun Mouse');
+  await qmp('input-send-event', { events: [
+    { type: 'rel', data: { axis: 'x', value: 10 } },
+    { type: 'rel', data: { axis: 'y', value: 5 } },
+  ] });
+  await tool('mouse-button', { button: 'left', action: 'down' });
+  await tool('mouse-button', { button: 'left', action: 'up' });
+  await tool('mouse-button', { button: 'right', action: 'down' });
+  await tool('mouse-button', { button: 'right', action: 'up' });
+  await expect(prompt);
+}
+
+try {
+  await request('initialize', {
+    protocolVersion: '2025-11-25',
+    capabilities: {},
+    clientInfo: { name: 'lemu-ci-wisp', version: '1' },
+  });
+  send({ method: 'notifications/initialized' });
+  await tool('vm-wait', { until: 'up', 'timeout-ms': 15000 });
+  await expect(prompt, 45000);
+  switch (test) {
+    case 'audio':
+      await command('soundtest 440 1000');
+      break;
+    case 'display':
+      await display();
+      break;
+    case 'io':
+      await command('disk sda');
+      await command('net eth0');
+      break;
+    default:
+      throw new Error('Unknown Wisp test: ' + test);
+  }
+  await write('poweroff');
+  await tool('vm-wait', { until: 'gone', 'timeout-ms': 15000 });
+} finally {
+  bridge.stdin.end();
+}

@@ -14,6 +14,8 @@ on:
         type: choice
         options:
           - sun4m-audio
+          - sun4m-display
+          - sun4m-io
         default: sun4m-audio
 
 permissions:
@@ -27,6 +29,8 @@ jobs:
   regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      PROFILE: ${{ inputs.profile }}
     steps:
       - name: Check out CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +41,6 @@ jobs:
         env:
           CANDIDATE_BRANCH: ${{ inputs.branch }}
           PR_NUMBER: ${{ inputs.pr }}
-          PROFILE: ${{ inputs.profile }}
         run: |
           if [[ -n "$CANDIDATE_BRANCH" && -z "$PR_NUMBER" ]]; then
             candidate_ref="refs/heads/$CANDIDATE_BRANCH"
@@ -77,14 +80,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential libfdt-dev libglib2.0-dev libpixman-1-dev \
+            build-essential libfdt-dev libglib2.0-dev libpixman-1-dev libslirp-dev \
             ninja-build pkg-config python3-venv zlib1g-dev
 
       - name: Configure sun4m build
         run: |
           mkdir "$RUNNER_TEMP/build"
           cd "$RUNNER_TEMP/build"
-          "$RUNNER_TEMP/lemu/configure" --target-list=sparc-softmmu \
+          extra=()
+          if [[ "$PROFILE" == sun4m-io ]]; then extra+=(--enable-slirp); fi
+          "$RUNNER_TEMP/lemu/configure" --target-list=sparc-softmmu "${extra[@]}" \
             --without-default-features --enable-system --enable-tcg --enable-hmp \
             --enable-tests --enable-tools --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
             2>&1 | tee "$RUNNER_TEMP/logs/configure.log"
@@ -100,13 +105,15 @@ jobs:
           git -C "$RUNNER_TEMP/lemu" worktree add --detach "$RUNNER_TEMP/base" refs/ci/base
           mkdir "$RUNNER_TEMP/base-build"
           cd "$RUNNER_TEMP/base-build"
-          "$RUNNER_TEMP/base/configure" --target-list=sparc-softmmu \
+          extra=()
+          if [[ "$PROFILE" == sun4m-io ]]; then extra+=(--enable-slirp); fi
+          "$RUNNER_TEMP/base/configure" --target-list=sparc-softmmu "${extra[@]}" \
             --without-default-features --enable-system --enable-tcg --enable-hmp \
             --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
             2>&1 | tee "$RUNNER_TEMP/logs/base-configure.log"
           ninja qemu-system-sparc 2>&1 | tee "$RUNNER_TEMP/logs/base-build.log"
 
-      - name: Prepare Wisp kernel and shared OpenBIOS
+      - name: Prepare Wisp kernel and audio firmware
         env:
           WISP_REVISION: 2a7234295300dcccfc470ecdea96eee6e1d66ca4
           WISP_KERNEL_SHA256: b15880fa49330875e2f23258ecfdf028c44523478b295b79687d1b2d6f3e4717
@@ -119,51 +126,20 @@ jobs:
             https://github.com/hwinther/wsh-pve/releases/download/wisp-fb/kernel-fb-sparc32 \
             -o "$RUNNER_TEMP/kernel-fb"
           printf '%s  %s\n' "$WISP_KERNEL_SHA256" "$RUNNER_TEMP/kernel-fb" | sha256sum --check
-          docker build --output "type=local,dest=$RUNNER_TEMP/firmware" "$wisp/openbios" \
-            2>&1 | tee "$RUNNER_TEMP/logs/openbios-build.log"
-          test -s "$RUNNER_TEMP/firmware/openbios-sparc32"
+          firmware=("$RUNNER_TEMP/base/pc-bios/openbios-sparc32" "$RUNNER_TEMP/lemu/pc-bios/openbios-sparc32")
+          if [[ "$PROFILE" == sun4m-audio ]]; then
+            docker build --output "type=local,dest=$RUNNER_TEMP/firmware" "$wisp/openbios" \
+              2>&1 | tee "$RUNNER_TEMP/logs/openbios-build.log"
+            test -s "$RUNNER_TEMP/firmware/openbios-sparc32"
+            firmware=("$RUNNER_TEMP/firmware/openbios-sparc32")
+          fi
           {
             printf 'WSH-PVE revision: %s\n' "$WISP_REVISION"
-            sha256sum "$RUNNER_TEMP/kernel-fb" "$RUNNER_TEMP/firmware/openbios-sparc32"
+            sha256sum "$RUNNER_TEMP/kernel-fb" "${firmware[@]}"
           } | tee -a "$RUNNER_TEMP/logs/revisions.txt" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Compare Wisp sound on base and candidate
-        run: |
-          run_sound() (
-            set -euo pipefail
-            local label=$1 binary=$2 output="$RUNNER_TEMP/logs/wisp-$1"
-            mkdir -p "$output"
-            "$binary" -name "Wisp Linux SPARC SS-5 ($label)" \
-              -M SS-5,audiodev=snd0 -m 128 -display none -serial stdio -monitor none \
-              -no-reboot -nodefaults -mcp on -L "$RUNNER_TEMP/firmware" \
-              -kernel "$RUNNER_TEMP/kernel-fb" -append 'console=ttyS0 panic=-1 wisp=shell' \
-              -audiodev "wav,id=snd0,path=$output/tone.wav" </dev/null \
-              >"$output/serial.log" 2>&1 &
-            local vm_pid=$!
-            trap 'kill "$vm_pid" 2>/dev/null || true' EXIT
-            timeout 100 node "$GITHUB_WORKSPACE/wisp-sound.mjs" "$binary" "$vm_pid" \
-              2>&1 | tee "$output/mcp.log"
-            wait "$vm_pid"
-            trap - EXIT
-            grep -F 'powering off' "$output/serial.log"
-            PYTHONPATH="$RUNNER_TEMP/wsh-pve/e2e/wisp" python3 -c \
-              'from pathlib import Path; import sound, sys; print(sound.measure(Path(sys.argv[1])))' \
-              "$output/tone.wav" | tee "$output/measurements.txt"
-          )
-
-          # Run both builds even when upstream exhibits the known audio failure.
-          set +e
-          run_sound base "$RUNNER_TEMP/base-build/qemu-system-sparc"
-          base_status=$?
-          run_sound candidate "$RUNNER_TEMP/build/qemu-system-sparc"
-          candidate_status=$?
-          set -e
-          {
-            printf '\n### Wisp SS-5 audio\n\n'
-            printf -- '- Upstream baseline exit status: %s\n' "$base_status"
-            printf -- '- Candidate exit status: %s\n' "$candidate_status"
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$candidate_status"
+      - name: Compare Wisp on base and candidate
+        run: bash run-wisp.sh "$PROFILE"
 
       - name: Run SPARC qtests
         if: ${{ !cancelled() && steps.build-candidate.outcome == 'success' }}
@@ -175,7 +151,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sun4m-audio-logs
+          name: ${{ inputs.profile }}-logs
           path: |
             ${{ runner.temp }}/logs/
             ${{ runner.temp }}/build/config.log
