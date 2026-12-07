@@ -15,6 +15,9 @@ case "$profile" in
   sun4m-io) test=io; variants=(lance-esp) ;;
   sun4u-display) test=display; variants=(std) ;;
   sun4u-io) test=io; variants=(cmd646-virtio-hme) ;;
+  # wsh-pve's NetBSD PID 1 (e2e/wisp-netbsd); the variants are machines
+  sun4m-netbsd) test=netbsd; variants=(SS-5 SS-10 SS-20 SS-600MP) ;;
+  sun4u-netbsd) test=netbsd; variants=(sun4u) ;;
   *) printf 'Unknown Wisp profile: %s\n' "$profile" >&2; exit 1 ;;
 esac
 
@@ -25,6 +28,19 @@ run_guest() (
   local machine_arg=$machine kernel_args='console=ttyS0 panic=-1 wisp=shell' vm_pid
   local -a devices=()
   mkdir -p "$output"
+  if [[ "$test" == netbsd ]]; then
+    # PID 1 runs its checks, prints the result line and powers off: there
+    # is no shell to drive. wsh-pve's runner boots it (sparc32 with
+    # -kernel, sparc64 from the boot disk) and checks the lines.
+    local status=0
+    python3 "$RUNNER_TEMP/wsh-pve/e2e/wisp-netbsd/run.py" --arch "$arch" \
+      --qemu-dir "$(dirname "$binary")" --firmware "$firmware" --machine "$variant" \
+      --out "$RUNNER_TEMP/netbsd" --timeout 180 --label "$label" --log-dir "$output" \
+      --json "$output/result.json" >"$output/run.log" 2>&1 || status=$?
+    cat "$output/run.log"
+    python3 "$GITHUB_WORKSPACE/netbsd-result.py" "$output/result.json" | tee "$output/result.txt"
+    return "$status"
+  fi
   case "$arch-$test" in
     sparc32-audio)
       machine_arg+=,audiodev=snd0

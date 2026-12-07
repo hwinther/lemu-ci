@@ -18,6 +18,8 @@ on:
           - sun4m-io
           - sun4u-display
           - sun4u-io
+          - sun4m-netbsd
+          - sun4u-netbsd
         default: sun4m-audio
 
 permissions:
@@ -131,6 +133,27 @@ jobs:
             "https://github.com/hwinther/wsh-pve/releases/download/wisp-fb/kernel-fb-${ARCH/%sparc/sparc32}" \
             -o "$RUNNER_TEMP/kernel-fb"
           printf '%s  %s\n' "$WISP_KERNEL_SHA256" "$RUNNER_TEMP/kernel-fb" | sha256sum --check
+          netbsd=()
+          if [[ "$PROFILE" == *-netbsd ]]; then
+            # The wisp-netbsd release is a prerelease whose assets are
+            # replaced by the next publish: the hashes are the pin.
+            case "$ARCH" in
+              sparc)
+                asset=kernel-sparc32 file=sparc32/kernel
+                sum=f982524fc420b34994ed5ec71ea23d498d2704dc9f714d490eca66b363864b1d
+                ;;
+              sparc64)
+                asset=disk-sparc64.img file=sparc64/disk.img
+                sum=8191e27f0f71e38e3a7c16a80ad75c4dfbfd9ad9b333a0070859a33d60257cdc
+                ;;
+            esac
+            netbsd=("$RUNNER_TEMP/netbsd/$file")
+            mkdir -p "$(dirname "${netbsd[0]}")"
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/hwinther/wsh-pve/releases/download/wisp-netbsd/$asset" \
+              -o "${netbsd[0]}"
+            printf '%s  %s\n' "$sum" "${netbsd[0]}" | sha256sum --check
+          fi
           image=openbios-${ARCH/%sparc/sparc32}
           firmware=("$RUNNER_TEMP/base/pc-bios/$image" "$RUNNER_TEMP/lemu/pc-bios/$image")
           if [[ "$PROFILE" == sun4m-audio ]]; then
@@ -141,7 +164,7 @@ jobs:
           fi
           {
             printf 'WSH-PVE revision: %s\n' "$WISP_REVISION"
-            sha256sum "$RUNNER_TEMP/kernel-fb" "${firmware[@]}"
+            sha256sum "$RUNNER_TEMP/kernel-fb" "${netbsd[@]}" "${firmware[@]}"
           } | tee -a "$RUNNER_TEMP/logs/revisions.txt" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compare Wisp on base and candidate

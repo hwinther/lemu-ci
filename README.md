@@ -19,6 +19,8 @@ run on master is there to tell a regression from something master does too.
 | `sun4m-io` | SS-5 | a disk on the ESP and the Lance |
 | `sun4u-display` | sun4u | the same pictures on the VGA; keyboard and mouse when the firmware gives Linux the PS/2 keyboard |
 | `sun4u-io` | sun4u | a disk on the cmd646, one on virtio-blk, and the sunhme |
+| `sun4m-netbsd` | SS-5, SS-10, SS-20, SS-600MP | NetBSD 11.1 with wsh-pve's [PID 1](https://github.com/hwinther/wsh-pve/tree/main/e2e/wisp-netbsd): boot with `-kernel`, the clock, a file on the memory disk, power-off |
+| `sun4u-netbsd` | sun4u | the same, booted from an IDE disk through NetBSD's `bootblk` and `ofwboot` |
 
 The `sun4m-*` profiles run `check-qtest-sparc`, the `sun4u-*` profiles `check-qtest-sparc64`.
 
@@ -26,7 +28,7 @@ Every profile but `sun4m-audio` uses the OpenBIOS images of the tree under test 
 On sun4u, Linux takes the PS/2 keyboard only when the firmware describes the mouse too (OpenBIOS
 patch 0035 of wsh-pve). Until LEMU's image has it, `sun4u-display` reports "input not tested".
 
-The Wisp kernels come from wsh-pve's `wisp-fb` release, pinned by SHA-256, and the scripts that
+The Wisp kernels come from wsh-pve's `wisp-fb` and `wisp-netbsd` releases, pinned by SHA-256, and the scripts that
 check the output from the wsh-pve commit pinned as `WISP_REVISION`.
 
 ## LEMU build (`build.yml`)
