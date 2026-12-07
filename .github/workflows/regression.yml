@@ -121,7 +121,7 @@ jobs:
 
       - name: Prepare Wisp kernel and audio firmware
         env:
-          WISP_REVISION: 76465ffab6c09a3966fb644f037bfaad0716f26f
+          WISP_REVISION: c34d4870f58d94aec24b068f318e2435b989d9c3
           # kernel-fb-sparc32 and kernel-fb-sparc64 of the wisp-fb release
           WISP_KERNEL_SHA256: ${{ startsWith(inputs.profile, 'sun4u-') && '8dbe550dbd2a769fd37a05940c2758264b058a962743411c4dcabb3091489fac' || 'b15880fa49330875e2f23258ecfdf028c44523478b295b79687d1b2d6f3e4717' }}
         run: |
