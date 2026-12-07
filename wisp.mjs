@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -43,6 +44,22 @@ function write(text) {
   return tool('serial-write', { text: text + '\n', escapes: false });
 }
 
+// The guest's prompt comes back before a DRM driver has copied the whole
+// picture to the card (bochs on sun4u works from a shadow buffer), so take
+// screendumps until two in a row are the same.
+async function screendump(name) {
+  const filename = join(output, name);
+  let last = null;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await qmp('screendump', { filename });
+    const data = readFileSync(filename);
+    if (last && data.equals(last)) return;
+    last = data;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error('The screen kept changing: ' + name);
+}
+
 // Waits for the pattern and returns the tool's answer, which shows the output up to the match
 async function expect(pattern, timeout = 15000) {
   const response = await tool('serial-expect', { pattern, 'timeout-ms': timeout });
@@ -61,9 +78,9 @@ function qmp(execute, args) {
 
 async function display() {
   await command('fbtest');
-  await qmp('screendump', { filename: join(output, 'bars.ppm') });
+  await screendump('bars.ppm');
   await command('mandel fb', 45000);
-  await qmp('screendump', { filename: join(output, 'mandel.ppm') });
+  await screendump('mandel.ppm');
 
   await write('keytest');
   if (arch === 'sparc64') {

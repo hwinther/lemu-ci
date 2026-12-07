@@ -127,8 +127,13 @@ jobs:
       - name: Build
         working-directory: ${{ runner.temp }}/lemu
         run: |
-          sh "machines/release/build-$PLATFORM.sh" amd64 . "$RUNNER_TEMP/out" |
-            tee "$RUNNER_TEMP/out-check.log"
+          # before the arm64 builds the scripts took only SRC and OUT
+          script="machines/release/build-$PLATFORM.sh"
+          arch=()
+          if grep -q '^# usage: build-[a-z]*\.sh amd64|arm64 SRC OUT$' "$script"; then
+            arch=(amd64)
+          fi
+          sh "$script" "${arch[@]}" . "$RUNNER_TEMP/out" | tee "$RUNNER_TEMP/out-check.log"
 
       - name: Show the build logs
         if: failure()
