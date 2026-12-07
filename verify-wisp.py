@@ -7,7 +7,7 @@ import framebuffer
 import sound
 import tier2
 
-test, directory = sys.argv[1:]
+arch, machine, test, directory = sys.argv[1:]
 output = Path(directory)
 serial = clean((output / "serial.log").read_text(errors="replace"))
 if "  powering off" not in serial.splitlines():
@@ -32,15 +32,26 @@ elif test == "display":
     if expected not in serial.splitlines():
         sys.exit(f"Missing result: {expected}")
     framebuffer.check_ppm((output / "mandel.ppm").read_bytes(), width, height, rows)
+    picture = f"{width}x{height} {bpp}-bit bars and Mandelbrot pixels passed"
+    if "LEMU-CI input=unavailable" in (output / "mcp.log").read_text(errors="replace").splitlines():
+        # sun4u with firmware that gives Linux no PS/2 keyboard (wisp.mjs)
+        if arch != "sparc64" or "keytest: keyboard unavailable" not in serial.splitlines():
+            sys.exit("The input checks were left out, but the guest reported a keyboard")
+        print(f"{picture}, input not tested: this firmware gives Linux no PS/2 keyboard")
+        sys.exit(0)
     codes = [int(code) for code in re.findall(r"^WISP-KEY v=1 code=(\d+) value=1$", serial, re.M)]
     if codes != [30, 48, 28, 1]:
         sys.exit(f"Unexpected key codes: {codes}")
     events = framebuffer.mouse_events(data)
-    print(f"{width}x{height} {bpp}-bit bars and Mandelbrot pixels passed, keys={codes}, mouse={events}")
+    print(f"{picture}, keys={codes}, mouse={events}")
 elif test == "io":
-    profile = tier2.shell_profile("sparc32", "SS-5")
+    profile = tier2.shell_profile(arch, machine)
     problems, results = tier2.check(serial, profile, None, None)
-    problems += tier2.check_image(output / "esp.raw", 0)
+    if arch == "sparc32":
+        problems += tier2.check_image(output / "esp.raw", 0)
+    else:
+        for index in range(len(profile["disks"])):
+            problems += tier2.check_image(output / f"disk{index}.raw", index)
     print(results)
     if problems:
         sys.exit("\n".join(problems))
