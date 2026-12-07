@@ -1,0 +1,166 @@
+# Windows and Linux x86_64 builds of a LEMU branch, made with LEMU's own
+# machines/release/build-windows.sh and build-linux.sh (as for its kits) and
+# packed with the firmware and keymaps so that they run without -L.
+# The source is a branch of hwinther/lemu or a pull request of tenox7/lemu,
+# built as it is (not merged with master); nothing is pushed anywhere.
+name: LEMU build
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch in hwinther/lemu
+        type: string
+      pr:
+        description: Pull request number in tenox7/lemu
+        type: string
+      platform:
+        description: What to build
+        type: choice
+        options:
+          - windows
+          - linux
+          - both
+        default: windows
+      sparc64:
+        description: Add qemu-system-sparc64 (LEMU's kits don't build it)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'both' && '["windows","linux"]' || format('["{0}"]', inputs.platform)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - name: Check out CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Full history and tenox7/lemu's tags: the build scripts pass
+      # "git describe --match 'v*'" as the version, and the Windows check
+      # fails without it.
+      - name: Fetch the source
+        id: source
+        env:
+          CANDIDATE_BRANCH: ${{ inputs.branch }}
+          PR_NUMBER: ${{ inputs.pr }}
+          SPARC64: ${{ inputs.sparc64 }}
+        run: |
+          if [[ -n "$CANDIDATE_BRANCH" && -z "$PR_NUMBER" ]]; then
+            ref="refs/heads/$CANDIDATE_BRANCH"
+            git check-ref-format "$ref"
+            repo=https://github.com/hwinther/lemu.git
+          elif [[ -z "$CANDIDATE_BRANCH" && "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            ref="refs/pull/$PR_NUMBER/head"
+            repo=https://github.com/tenox7/lemu.git
+          else
+            echo "Supply either a branch name or a numeric PR number." >&2
+            exit 1
+          fi
+
+          src="$RUNNER_TEMP/lemu"
+          git init -q "$src"
+          cd "$src"
+          # named remotes, so that the blobs left out here can be fetched
+          # at the checkout
+          git remote add base https://github.com/tenox7/lemu.git
+          git remote add candidate "$repo"
+          git fetch --filter=blob:none --tags base refs/heads/master:refs/ci/base
+          git fetch --filter=blob:none --no-tags candidate "$ref:refs/ci/candidate"
+          git -c advice.detachedHead=false checkout -q refs/ci/candidate
+
+          version=$(git describe --match 'v*')
+          short=$(git rev-parse --short=12 HEAD)
+          {
+            printf 'Source: %s %s\n' "$repo" "$ref"
+            printf 'Commit: %s (%s)\n' "$(git rev-parse HEAD)" "$version"
+            printf 'tenox7/lemu master at the time: %s\n' "$(git rev-parse refs/ci/base)"
+            printf 'CI workflow commit: %s\n' "$GITHUB_SHA"
+          } | tee "$RUNNER_TEMP/source.txt" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/source.txt"
+
+          script="machines/release/build-$PLATFORM.sh"
+          if [[ "$SPARC64" == true ]] && ! grep -q sparc64 "$script"; then
+            bash "$GITHUB_WORKSPACE/add-sparc64.sh" "$script"
+            git diff --stat
+          fi
+          bins=$(sed -n 's/^BINS="\([^"]*\)"$/\1/p' "$script")
+          [[ -n "$bins" ]]
+
+          {
+            echo "version=$version"
+            echo "name=lemu-$PLATFORM-x86_64-$short"
+            echo "bins=$bins"
+          } >> "$GITHUB_OUTPUT"
+          nproc
+          df -h / "$RUNNER_TEMP"
+
+      # build-linux.sh copies the tree into a container that has no git, so
+      # configure cannot clone the subprojects there: fetch them here, with
+      # the meson that QEMU ships. (The Windows container has git.)
+      - name: Fetch the subprojects
+        if: matrix.platform == 'linux'
+        working-directory: ${{ runner.temp }}/lemu
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-index python/wheels/meson-*.whl
+          "$RUNNER_TEMP/venv/bin/meson" subprojects download \
+            keycodemapdb berkeley-softfloat-3 berkeley-testfloat-3 dtc
+          ls -d subprojects/keycodemapdb subprojects/berkeley-softfloat-3 \
+            subprojects/berkeley-testfloat-3 subprojects/dtc
+
+      - name: Build
+        working-directory: ${{ runner.temp }}/lemu
+        run: |
+          sh "machines/release/build-$PLATFORM.sh" amd64 . "$RUNNER_TEMP/out" |
+            tee "$RUNNER_TEMP/out-check.log"
+
+      - name: Show the build logs
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/out/*.log; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            tail -n 100 "$f"
+            echo "::endgroup::"
+          done
+
+      - name: Pack
+        id: pack
+        working-directory: ${{ runner.temp }}/lemu
+        env:
+          NAME: ${{ steps.source.outputs.name }}
+          BINS: ${{ steps.source.outputs.bins }}
+        run: bash "$GITHUB_WORKSPACE/pack.sh" "$PLATFORM" "$RUNNER_TEMP/out" "$RUNNER_TEMP/dist/$NAME"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.source.outputs.name }}
+          path: ${{ steps.pack.outputs.path }}
+          if-no-files-found: error
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.source.outputs.name }}-logs
+          path: |
+            ${{ runner.temp }}/out/*.log
+            ${{ runner.temp }}/out-check.log
+          if-no-files-found: ignore

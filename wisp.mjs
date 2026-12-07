@@ -2,7 +2,13 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const [binary, vm, test, output] = process.argv.slice(2);
+const [binary, vm, arch, test, output] = process.argv.slice(2);
+// evdev names of the keyboard and mouse: the SS-5's on the ESCC, sun4u's PS/2
+// devices on the EBus 8042
+const input = {
+  sparc32: ['Sun Type 5 keyboard', 'Sun Mouse'],
+  sparc64: ['AT Translated Set 2 keyboard', 'ImExPS/2 Generic Explorer Mouse'],
+}[arch];
 const bridge = spawn(binary, ['-mcp-bridge'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const lines = createInterface({ input: bridge.stdout })[Symbol.asyncIterator]();
 let sequence = 0;
@@ -37,9 +43,11 @@ function write(text) {
   return tool('serial-write', { text: text + '\n', escapes: false });
 }
 
+// Waits for the pattern and returns the tool's answer, which shows the output up to the match
 async function expect(pattern, timeout = 15000) {
   const response = await tool('serial-expect', { pattern, 'timeout-ms': timeout });
   if (!response.includes('"matched": true')) throw new Error('Serial pattern did not match: ' + pattern);
+  return response;
 }
 
 async function command(text, timeout) {
@@ -58,12 +66,25 @@ async function display() {
   await qmp('screendump', { filename: join(output, 'mandel.ppm') });
 
   await write('keytest');
-  await expect('WISP-KEYBOARD dev=[^ ]+ name=Sun Type 5 keyboard');
+  if (arch === 'sparc64') {
+    // Linux takes sun4u's PS/2 keyboard only when the firmware gives the
+    // 8042 a mouse node too (OpenBIOS patch 0035). Without it there is no
+    // keyboard to test: say so and leave the input checks out.
+    const answer = await expect('WISP-KEYBOARD dev=[^ ]+ name=' + input[0] +
+                                '|keytest: keyboard unavailable');
+    if (answer.includes('keytest: keyboard unavailable')) {
+      await expect(prompt);
+      console.log('LEMU-CI input=unavailable');
+      return;
+    }
+  } else {
+    await expect('WISP-KEYBOARD dev=[^ ]+ name=' + input[0]);
+  }
   await tool('key', { keys: ['a', 'b', 'ret', 'esc'], 'hold-ms': 30 });
   await expect(prompt);
 
   await write('mousetest');
-  await expect('WISP-MOUSE dev=[^ ]+ name=Sun Mouse');
+  await expect('WISP-MOUSE dev=[^ ]+ name=' + input[1]);
   await qmp('input-send-event', { events: [
     { type: 'rel', data: { axis: 'x', value: 10 } },
     { type: 'rel', data: { axis: 'y', value: 5 } },
@@ -92,8 +113,14 @@ try {
       await display();
       break;
     case 'io':
-      await command('disk sda');
-      await command('net eth0');
+      if (arch === 'sparc64') {
+        // the devices are on the kernel command line (wisp-io.py)
+        await command('disk', 60000);
+        await command('net', 60000);
+      } else {
+        await command('disk sda');
+        await command('net eth0');
+      }
       break;
     default:
       throw new Error('Unknown Wisp test: ' + test);

@@ -16,6 +16,8 @@ on:
           - sun4m-audio
           - sun4m-display
           - sun4m-io
+          - sun4u-display
+          - sun4u-io
         default: sun4m-audio
 
 permissions:
@@ -31,6 +33,8 @@ jobs:
     timeout-minutes: 60
     env:
       PROFILE: ${{ inputs.profile }}
+      # sun4m-*: qemu-system-sparc and the SS-5; sun4u-*: qemu-system-sparc64
+      ARCH: ${{ startsWith(inputs.profile, 'sun4u-') && 'sparc64' || 'sparc' }}
     steps:
       - name: Check out CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,21 +87,21 @@ jobs:
             build-essential libfdt-dev libglib2.0-dev libpixman-1-dev libslirp-dev \
             ninja-build pkg-config python3-venv zlib1g-dev
 
-      - name: Configure sun4m build
+      - name: Configure the candidate build
         run: |
           mkdir "$RUNNER_TEMP/build"
           cd "$RUNNER_TEMP/build"
           extra=()
-          if [[ "$PROFILE" == sun4m-io ]]; then extra+=(--enable-slirp); fi
-          "$RUNNER_TEMP/lemu/configure" --target-list=sparc-softmmu "${extra[@]}" \
+          if [[ "$PROFILE" == *-io ]]; then extra+=(--enable-slirp); fi
+          "$RUNNER_TEMP/lemu/configure" --target-list="$ARCH-softmmu" "${extra[@]}" \
             --without-default-features --enable-system --enable-tcg --enable-hmp \
             --enable-tests --enable-tools --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
             2>&1 | tee "$RUNNER_TEMP/logs/configure.log"
 
-      - name: Build qemu-system-sparc
+      - name: Build the candidate
         id: build-candidate
         run: |
-          ninja -C "$RUNNER_TEMP/build" qemu-system-sparc \
+          ninja -C "$RUNNER_TEMP/build" "qemu-system-$ARCH" \
             2>&1 | tee "$RUNNER_TEMP/logs/build.log"
 
       - name: Build upstream baseline
@@ -106,27 +110,29 @@ jobs:
           mkdir "$RUNNER_TEMP/base-build"
           cd "$RUNNER_TEMP/base-build"
           extra=()
-          if [[ "$PROFILE" == sun4m-io ]]; then extra+=(--enable-slirp); fi
-          "$RUNNER_TEMP/base/configure" --target-list=sparc-softmmu "${extra[@]}" \
+          if [[ "$PROFILE" == *-io ]]; then extra+=(--enable-slirp); fi
+          "$RUNNER_TEMP/base/configure" --target-list="$ARCH-softmmu" "${extra[@]}" \
             --without-default-features --enable-system --enable-tcg --enable-hmp \
             --enable-pixman --enable-fdt=system --disable-docs --disable-werror \
             2>&1 | tee "$RUNNER_TEMP/logs/base-configure.log"
-          ninja qemu-system-sparc 2>&1 | tee "$RUNNER_TEMP/logs/base-build.log"
+          ninja "qemu-system-$ARCH" 2>&1 | tee "$RUNNER_TEMP/logs/base-build.log"
 
       - name: Prepare Wisp kernel and audio firmware
         env:
-          WISP_REVISION: 2a7234295300dcccfc470ecdea96eee6e1d66ca4
-          WISP_KERNEL_SHA256: b15880fa49330875e2f23258ecfdf028c44523478b295b79687d1b2d6f3e4717
+          WISP_REVISION: 76465ffab6c09a3966fb644f037bfaad0716f26f
+          # kernel-fb-sparc32 and kernel-fb-sparc64 of the wisp-fb release
+          WISP_KERNEL_SHA256: ${{ startsWith(inputs.profile, 'sun4u-') && '8dbe550dbd2a769fd37a05940c2758264b058a962743411c4dcabb3091489fac' || 'b15880fa49330875e2f23258ecfdf028c44523478b295b79687d1b2d6f3e4717' }}
         run: |
           wisp="$RUNNER_TEMP/wsh-pve"
           git init -q "$wisp"
           git -C "$wisp" fetch --depth=1 --no-tags https://github.com/hwinther/wsh-pve.git "$WISP_REVISION"
           git -C "$wisp" checkout --detach FETCH_HEAD
           curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/hwinther/wsh-pve/releases/download/wisp-fb/kernel-fb-sparc32 \
+            "https://github.com/hwinther/wsh-pve/releases/download/wisp-fb/kernel-fb-${ARCH/%sparc/sparc32}" \
             -o "$RUNNER_TEMP/kernel-fb"
           printf '%s  %s\n' "$WISP_KERNEL_SHA256" "$RUNNER_TEMP/kernel-fb" | sha256sum --check
-          firmware=("$RUNNER_TEMP/base/pc-bios/openbios-sparc32" "$RUNNER_TEMP/lemu/pc-bios/openbios-sparc32")
+          image=openbios-${ARCH/%sparc/sparc32}
+          firmware=("$RUNNER_TEMP/base/pc-bios/$image" "$RUNNER_TEMP/lemu/pc-bios/$image")
           if [[ "$PROFILE" == sun4m-audio ]]; then
             docker build --output "type=local,dest=$RUNNER_TEMP/firmware" "$wisp/openbios" \
               2>&1 | tee "$RUNNER_TEMP/logs/openbios-build.log"
@@ -141,10 +147,10 @@ jobs:
       - name: Compare Wisp on base and candidate
         run: bash run-wisp.sh "$PROFILE"
 
-      - name: Run SPARC qtests
+      - name: Run the qtests
         if: ${{ !cancelled() && steps.build-candidate.outcome == 'success' }}
         run: |
-          make -C "$RUNNER_TEMP/build" -j"$(nproc)" check-qtest-sparc \
+          make -C "$RUNNER_TEMP/build" -j"$(nproc)" "check-qtest-$ARCH" \
             2>&1 | tee "$RUNNER_TEMP/logs/qtest.log"
 
       - name: Upload logs
