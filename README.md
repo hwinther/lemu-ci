@@ -14,7 +14,7 @@ run on master is there to tell a regression from something master does too.
 
 | Profile | Machine | What Wisp checks |
 | --- | --- | --- |
-| `sun4m-audio` | SS-5 | a 440 Hz tone on the CS4231, with wsh-pve's OpenBIOS (LEMU's has no CS4231 node) |
+| `sun4m-audio` | SS-5 | a 440 Hz tone on the CS4231, with wsh-pve's OpenBIOS (LEMU's has no CS4231 node) and the SBus level commit below |
 | `sun4m-display` | SS-5 | colour bars and a Mandelbrot picture on the cg3 and the TCX, keyboard and mouse |
 | `sun4m-io` | SS-5 | a disk on the ESP and the Lance |
 | `sun4u-display` | sun4u | the same pictures on the VGA; keyboard and mouse when the firmware gives Linux the PS/2 keyboard |
@@ -25,6 +25,10 @@ run on master is there to tell a regression from something master does too.
 The `sun4m-*` profiles run `check-qtest-sparc`, the `sun4u-*` profiles `check-qtest-sparc64`.
 
 Every profile but `sun4m-audio` uses the OpenBIOS images of the tree under test (`pc-bios`).
+wsh-pve's OpenBIOS gives the CS4231 node SBus level 5, and LEMU raises the codec's interrupt at
+level 3, so `sun4m-audio` adds the commit of `hwinther/lemu` `feat/openbios-fixes` that moves it
+(`SBUS_OVERLAY` in the workflow) to the base build and to the candidate. What it tests is
+therefore master and the candidate with that commit, not as they are.
 On sun4u, Linux takes the PS/2 keyboard only when the firmware describes the mouse too (OpenBIOS
 patch 0035 of wsh-pve). Until LEMU's image has it, `sun4u-display` reports "input not tested".
 
