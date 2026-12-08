@@ -27,7 +27,9 @@ The `sun4m-*` profiles run `check-qtest-sparc`, the `sun4u-*` profiles `check-qt
 Every profile but `sun4m-audio` uses the OpenBIOS images of the tree under test (`pc-bios`).
 wsh-pve's OpenBIOS gives the CS4231 node SBus level 5, and LEMU raises the codec's interrupt at
 level 3, so `sun4m-audio` adds the commit of `hwinther/lemu` `feat/openbios-fixes` that moves it
-(`SBUS_OVERLAY` in the workflow) to the base build and to the candidate. What it tests is
+(`SBUS_OVERLAY` in the workflow) to the base build and to the candidate. It takes `sun4m.c` from
+the commit and sets the three level lines of `sun4m-cs4231-test.c` itself, so a candidate may
+change that test. What it tests is
 therefore master and the candidate with that commit, not as they are.
 On sun4u, Linux takes the PS/2 keyboard only when the firmware describes the mouse too (OpenBIOS
 patch 0035 of wsh-pve). Until LEMU's image has it, `sun4u-display` reports "input not tested".
