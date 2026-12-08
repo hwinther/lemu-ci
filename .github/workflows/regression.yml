@@ -37,6 +37,8 @@ jobs:
       PROFILE: ${{ inputs.profile }}
       # sun4m-*: qemu-system-sparc and the SS-5; sun4u-*: qemu-system-sparc64
       ARCH: ${{ startsWith(inputs.profile, 'sun4u-') && 'sparc64' || 'sparc' }}
+      # sun4m-audio: hw/sparc/sun4m: raise the ss-5's cs4231 at sbus level 5
+      SBUS_OVERLAY: e70e62b7496c9851b0a7ce3737cdaed4f6d132ce
     steps:
       - name: Check out CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,6 +81,19 @@ jobs:
           git switch --detach refs/ci/base
           git -c user.name='LEMU CI' -c user.email='lemu-ci@users.noreply.github.com' \
             merge --no-ff --no-edit refs/ci/candidate 2>&1 | tee "$RUNNER_TEMP/logs/merge.log"
+          if [[ "$PROFILE" == sun4m-audio ]]; then
+            # wsh-pve's OpenBIOS gives the CS4231 node SBus level 5, as on
+            # the real SS-5; LEMU raises level 3, and Linux then gets no
+            # interrupt from the codec. This commit of feat/openbios-fixes
+            # moves the interrupt; it goes on top of the base build too.
+            git fetch --no-tags https://github.com/hwinther/lemu.git \
+              refs/heads/feat/openbios-fixes:refs/ci/openbios
+            git merge-base --is-ancestor "$SBUS_OVERLAY" refs/ci/openbios
+            git -c user.name='LEMU CI' -c user.email='lemu-ci@users.noreply.github.com' \
+              cherry-pick "$SBUS_OVERLAY" 2>&1 | tee "$RUNNER_TEMP/logs/overlay.log"
+            printf 'SBus level overlay on base and candidate: %s\n' "$SBUS_OVERLAY" | \
+              tee -a "$RUNNER_TEMP/logs/revisions.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi
           printf 'Tested commit: %s\n' "$(git rev-parse HEAD)" | \
             tee -a "$RUNNER_TEMP/logs/revisions.txt" >> "$GITHUB_STEP_SUMMARY"
 
@@ -109,6 +124,11 @@ jobs:
       - name: Build upstream baseline
         run: |
           git -C "$RUNNER_TEMP/lemu" worktree add --detach "$RUNNER_TEMP/base" refs/ci/base
+          if [[ "$PROFILE" == sun4m-audio ]]; then
+            git -C "$RUNNER_TEMP/base" \
+              -c user.name='LEMU CI' -c user.email='lemu-ci@users.noreply.github.com' \
+              cherry-pick "$SBUS_OVERLAY" 2>&1 | tee "$RUNNER_TEMP/logs/base-overlay.log"
+          fi
           mkdir "$RUNNER_TEMP/base-build"
           cd "$RUNNER_TEMP/base-build"
           extra=()
