@@ -89,8 +89,23 @@ jobs:
             git fetch --no-tags https://github.com/hwinther/lemu.git \
               refs/heads/feat/openbios-fixes:refs/ci/openbios
             git merge-base --is-ancestor "$SBUS_OVERLAY" refs/ci/openbios
+            # Only sun4m.c is taken from the commit. Its three level lines in
+            # the test are set here instead, so that a candidate may change the
+            # test around them.
+            git show "$SBUS_OVERLAY" -- hw/sparc/sun4m.c | \
+              git apply --3way --index 2>&1 | tee "$RUNNER_TEMP/logs/overlay.log"
+            t=tests/qtest/sun4m-cs4231-test.c
+            sed -i \
+              -e 's,^#define CS_LEVEL  *5 .*,#define CS_LEVEL        9,' \
+              -e 's,^#define CS_INTBIT  *9 .*,#define CS_INTBIT       11,' \
+              -e 's,^#define OTHER_LEVELS .*,#define OTHER_LEVELS    ((1u << 5) | (1u << 11)),' \
+              "$t"
+            grep -qx '#define CS_LEVEL        9' "$t"
+            grep -qx '#define CS_INTBIT       11' "$t"
+            grep -qxF '#define OTHER_LEVELS    ((1u << 5) | (1u << 11))' "$t"
+            git add tests/qtest/sun4m-cs4231-test.c
             git -c user.name='LEMU CI' -c user.email='lemu-ci@users.noreply.github.com' \
-              cherry-pick "$SBUS_OVERLAY" 2>&1 | tee "$RUNNER_TEMP/logs/overlay.log"
+              commit --quiet -m "ci: cs4231 at sbus level 5 ($SBUS_OVERLAY)"
             printf 'SBus level overlay on base and candidate: %s\n' "$SBUS_OVERLAY" | \
               tee -a "$RUNNER_TEMP/logs/revisions.txt" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -125,9 +140,23 @@ jobs:
         run: |
           git -C "$RUNNER_TEMP/lemu" worktree add --detach "$RUNNER_TEMP/base" refs/ci/base
           if [[ "$PROFILE" == sun4m-audio ]]; then
-            git -C "$RUNNER_TEMP/base" \
-              -c user.name='LEMU CI' -c user.email='lemu-ci@users.noreply.github.com' \
-              cherry-pick "$SBUS_OVERLAY" 2>&1 | tee "$RUNNER_TEMP/logs/base-overlay.log"
+            # Only sun4m.c is taken from the commit. Its three level lines in
+            # the test are set here instead, so that a candidate may change the
+            # test around them.
+            git -C "$RUNNER_TEMP/base" show "$SBUS_OVERLAY" -- hw/sparc/sun4m.c | \
+              git -C "$RUNNER_TEMP/base" apply --3way --index 2>&1 | tee "$RUNNER_TEMP/logs/base-overlay.log"
+            t="$RUNNER_TEMP/base"/tests/qtest/sun4m-cs4231-test.c
+            sed -i \
+              -e 's,^#define CS_LEVEL  *5 .*,#define CS_LEVEL        9,' \
+              -e 's,^#define CS_INTBIT  *9 .*,#define CS_INTBIT       11,' \
+              -e 's,^#define OTHER_LEVELS .*,#define OTHER_LEVELS    ((1u << 5) | (1u << 11)),' \
+              "$t"
+            grep -qx '#define CS_LEVEL        9' "$t"
+            grep -qx '#define CS_INTBIT       11' "$t"
+            grep -qxF '#define OTHER_LEVELS    ((1u << 5) | (1u << 11))' "$t"
+            git -C "$RUNNER_TEMP/base" add tests/qtest/sun4m-cs4231-test.c
+            git -C "$RUNNER_TEMP/base" -c user.name='LEMU CI' -c user.email='lemu-ci@users.noreply.github.com' \
+              commit --quiet -m "ci: cs4231 at sbus level 5 ($SBUS_OVERLAY)"
           fi
           mkdir "$RUNNER_TEMP/base-build"
           cd "$RUNNER_TEMP/base-build"
